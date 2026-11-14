@@ -273,9 +273,9 @@ export default function LandingPage() {
       <section className="border-y border-slate-200 bg-white py-16 px-4">
         <div className="mx-auto grid max-w-5xl gap-8 md:grid-cols-3">
           {[
-            { number: "724", label: "Defects Tracked" },
-            { number: "15", label: "Projects Completed" },
-            { number: "371", label: "Site Captures" },
+            { number: "1740", label: "Defects Tracked" },
+            { number: "36", label: "Projects Completed" },
+            { number: "1276", label: "Site Captures" },
           ].map((stat, i) => (
             <motion.div
               key={stat.label}
