@@ -2,7 +2,8 @@ import { Storage } from "@google-cloud/storage";
 import { randomBytes } from "crypto";
 
 const projectId = process.env.GCP_PROJECT_ID || "reportgen-494420";
-const bucketName = process.env.GCP_BUCKET_NAME || "reportgen-images-rahul";
+export const bucketName =
+  process.env.GCP_BUCKET_NAME || "reportgen-images-rahul";
 
 let storage: any;
 let bucket: any;
@@ -61,4 +62,43 @@ function getContentType(filename: string): string {
 
 export function isGCPUrl(url: string): boolean {
   return url?.includes("storage.googleapis.com") || url?.includes("gs://");
+}
+
+// The bucket is only initialized when GCP_CREDENTIALS is present. Callers that
+// need to enumerate/delete objects must handle `null` (e.g. local dev).
+export function getGCPBucket(): any | null {
+  return bucket ?? null;
+}
+
+// Extract the object name inside OUR bucket from a URL, or null if the URL
+// points somewhere else. Handles both:
+//   https://storage.googleapis.com/<bucket>/<name>
+//   gs://<bucket>/<name>
+export function gcpObjectNameFromUrl(url: string): string | null {
+  if (!url || typeof url !== "string") return null;
+
+  const httpsPrefix = `https://storage.googleapis.com/${bucketName}/`;
+  if (url.startsWith(httpsPrefix)) {
+    return decodeURIComponent(url.slice(httpsPrefix.length).split("?")[0]);
+  }
+
+  const gsPrefix = `gs://${bucketName}/`;
+  if (url.startsWith(gsPrefix)) {
+    return url.slice(gsPrefix.length);
+  }
+
+  return null;
+}
+
+// Delete a single object by its in-bucket name. Returns true if a delete was
+// issued. `ignoreNotFound` keeps a concurrent sweep from throwing.
+export async function deleteGCPObject(name: string): Promise<boolean> {
+  if (!bucket || !name) return false;
+  try {
+    await bucket.file(name).delete({ ignoreNotFound: true });
+    return true;
+  } catch (error: any) {
+    console.error(`GCP delete error for ${name}:`, error?.message || error);
+    return false;
+  }
 }

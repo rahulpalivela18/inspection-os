@@ -60,6 +60,24 @@ async function buildAll() {
     logLevel: "info",
   });
 
+  // Standalone GCS garbage-collection binary, run by a Railway cron service
+  // (`node dist/gc.cjs --apply`). Kept out of the web bundle so the scheduler
+  // can run it on demand without touching the running server.
+  console.log("building gc...");
+  await esbuild({
+    entryPoints: ["script/gcp-gc.ts"],
+    platform: "node",
+    bundle: true,
+    format: "cjs",
+    outfile: "dist/gc.cjs",
+    define: {
+      "process.env.NODE_ENV": '"production"',
+    },
+    minify: true,
+    external: externals,
+    logLevel: "info",
+  });
+
   // connect-pg-simple is bundled (in the allowlist) but reads its schema SQL
   // relative to its own module at runtime. Copy the file next to the bundle so
   // the session store can create its table without an ENOENT.
