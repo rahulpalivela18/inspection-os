@@ -31,7 +31,7 @@ import {
 } from "@shared/schema";
 import { pick } from "@shared/cleanData";
 import { DEFAULT_CHECKLIST_POINTS } from "./defaultChecklist";
-import { uploadImageToGCP, isGCPUrl } from "./gcp-storage";
+import { uploadImageToGCP, isGCPUrl, unwrapProxyUrl } from "./gcp-storage";
 
 // Seeds the amenity picker in the Multi-Block project questionnaire. A
 // workspace-editable version of this list is a clean v2 — deferred for now.
@@ -282,21 +282,13 @@ export async function registerRoutes(
       return res.status(400).json({ message: parsed.error.errors[0].message });
 
     // Upload avatar to GCP if it's a base64 data URL (same flow as the
-    // workspace logo) — otherwise keep the existing GCP URL as-is.
-    if (
-      parsed.data.avatarUrl &&
-      !isGCPUrl(parsed.data.avatarUrl) &&
-      parsed.data.avatarUrl.startsWith("data:")
-    ) {
-      try {
-        const gcpUrl = await uploadImageToGCP(
-          parsed.data.avatarUrl,
-          "avatar.jpg",
-        );
-        if (gcpUrl) parsed.data.avatarUrl = gcpUrl;
-      } catch (err) {
-        console.error("Avatar upload error:", err);
-      }
+    // workspace logo), and unwrap any proxy URL back to its canonical GCS URL.
+    if (parsed.data.avatarUrl) {
+      parsed.data.avatarUrl = await persistImage(
+        parsed.data.avatarUrl,
+        "avatar.jpg",
+        "Avatar",
+      );
     }
 
     const updated = await storage.updateUser(user.id, user.workspaceId, {
@@ -574,33 +566,26 @@ export async function registerRoutes(
         });
     }
 
-    // Upload logo to GCP if it's a base64 data URL
-    if (
-      parsed.data.logoUrl &&
-      !isGCPUrl(parsed.data.logoUrl) &&
-      parsed.data.logoUrl.startsWith("data:")
-    ) {
-      try {
-        const gcpUrl = await uploadImageToGCP(parsed.data.logoUrl, "logo.jpg");
-        if (gcpUrl) parsed.data.logoUrl = gcpUrl;
-      } catch (err) {
-        console.error("Logo upload error:", err);
-      }
+    // Upload logo to GCP if it's a base64 data URL; unwrap any proxy URL back
+    // to its canonical GCS URL so DB rows and GC stay accurate.
+    if (parsed.data.logoUrl) {
+      parsed.data.logoUrl = await persistImage(
+        parsed.data.logoUrl,
+        "logo.jpg",
+        "Logo",
+      );
     }
 
     // Upload any new report intro page images to GCP. Existing pages (already
-    // URLs) are kept as-is; if GCP is unavailable locally the data URL is
-    // stored directly so the feature still works.
+    // URLs) are unwrapped back to canonical GCS URLs; if GCP is unavailable
+    // locally the data URL is stored directly so the feature still works.
     if (Array.isArray(parsed.data.reportFrontPages)) {
       const pages: string[] = [];
       for (const page of parsed.data.reportFrontPages) {
         if (typeof page !== "string" || !page) continue;
-        if (page.startsWith("data:")) {
-          const gcpUrl = await uploadImageToGCP(page, "report-page.jpg");
-          pages.push(gcpUrl ?? page);
-        } else {
-          pages.push(page);
-        }
+        pages.push(
+          await persistImage(page, "report-page.jpg", "Report intro page"),
+        );
       }
       parsed.data.reportFrontPages = pages;
     }
@@ -1320,20 +1305,12 @@ export async function registerRoutes(
       if (checklist) {
         await Promise.all(
           checklist.map(async (ci: any) => {
-            if (
-              ci.image &&
-              !isGCPUrl(ci.image) &&
-              ci.image.startsWith("data:")
-            ) {
-              try {
-                const gcpUrl = await uploadImageToGCP(
-                  ci.image,
-                  `checklist-${ci.id}.jpg`,
-                );
-                if (gcpUrl) ci.image = gcpUrl;
-              } catch (err) {
-                console.error("Checklist image upload error:", err);
-              }
+            if (ci.image) {
+              ci.image = await persistImage(
+                ci.image,
+                `checklist-${ci.id}.jpg`,
+                "Checklist image",
+              );
             }
           }),
         );
@@ -1344,25 +1321,15 @@ export async function registerRoutes(
         for (const issue of issues) {
           if (issue.images && Array.isArray(issue.images)) {
             issue.images = await Promise.all(
-              issue.images.map(async (imageUrl: string) => {
-                if (
-                  imageUrl &&
-                  !isGCPUrl(imageUrl) &&
-                  imageUrl.startsWith("data:")
-                ) {
-                  try {
-                    const gcpUrl = await uploadImageToGCP(
+              issue.images.map((imageUrl: string) =>
+                imageUrl
+                  ? persistImage(
                       imageUrl,
                       `issue-${issue.id}.jpg`,
-                    );
-                    return gcpUrl || imageUrl;
-                  } catch (err) {
-                    console.error("Issue image upload error:", err);
-                    return imageUrl;
-                  }
-                }
-                return imageUrl;
-              }),
+                      "Issue image",
+                    )
+                  : imageUrl,
+              ),
             );
           }
         }
@@ -1419,20 +1386,12 @@ export async function registerRoutes(
       const { id, reportId, createdAt, workspaceId, ...updates } = req.body;
 
       // Upload image to GCP if present
-      if (
-        updates.image &&
-        !isGCPUrl(updates.image) &&
-        updates.image.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            updates.image,
-            `checklist-${req.params.id as string}.jpg`,
-          );
-          if (gcpUrl) updates.image = gcpUrl;
-        } catch (err) {
-          console.error("Checklist item image upload error:", err);
-        }
+      if (updates.image) {
+        updates.image = await persistImage(
+          updates.image,
+          `checklist-${req.params.id as string}.jpg`,
+          "Checklist item image",
+        );
       }
 
       // Map camelCase field names to snake_case DB columns
@@ -1550,21 +1509,15 @@ export async function registerRoutes(
         )) {
           if (Array.isArray(photos)) {
             uploadedAfterPhotos[itemId] = await Promise.all(
-              photos.map(async (photo: string) => {
-                if (photo && !isGCPUrl(photo) && photo.startsWith("data:")) {
-                  try {
-                    const gcpUrl = await uploadImageToGCP(
+              photos.map((photo: string) =>
+                photo
+                  ? persistImage(
                       photo,
                       `after-${itemId}-${Date.now()}.jpg`,
-                    );
-                    return gcpUrl || photo;
-                  } catch (err) {
-                    console.error("After photo upload error:", err);
-                    return photo;
-                  }
-                }
-                return photo;
-              }),
+                      "After photo",
+                    )
+                  : photo,
+              ),
             );
           }
         }
@@ -1594,21 +1547,15 @@ export async function registerRoutes(
         )) {
           if (Array.isArray(photos)) {
             (updates.afterPhotos as any)[itemId] = await Promise.all(
-              photos.map(async (photo: string) => {
-                if (photo && !isGCPUrl(photo) && photo.startsWith("data:")) {
-                  try {
-                    const gcpUrl = await uploadImageToGCP(
+              photos.map((photo: string) =>
+                photo
+                  ? persistImage(
                       photo,
                       `after-${itemId}-${Date.now()}.jpg`,
-                    );
-                    return gcpUrl || photo;
-                  } catch (err) {
-                    console.error("After photo upload error:", err);
-                    return photo;
-                  }
-                }
-                return photo;
-              }),
+                      "After photo",
+                    )
+                  : photo,
+              ),
             );
           }
         }
@@ -1731,20 +1678,12 @@ export async function registerRoutes(
           .status(400)
           .json({ message: parsed.error.errors[0].message });
 
-      if (
-        parsed.data.imageUrl &&
-        !isGCPUrl(parsed.data.imageUrl) &&
-        parsed.data.imageUrl.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            parsed.data.imageUrl,
-            `capture-${Date.now()}.png`,
-          );
-          if (gcpUrl) parsed.data.imageUrl = gcpUrl;
-        } catch (err) {
-          console.error("Capture image upload error:", err);
-        }
+      if (parsed.data.imageUrl) {
+        parsed.data.imageUrl = await persistImage(
+          parsed.data.imageUrl,
+          `capture-${Date.now()}.png`,
+          "Capture image",
+        );
       }
 
       const item = await spatialStorage.createCapture(parsed.data);
@@ -1826,20 +1765,12 @@ export async function registerRoutes(
       const user = req.user as any;
       let { id, createdAt, workspaceId, projectId, ...updates } = req.body;
 
-      if (
-        updates.imageUrl &&
-        !isGCPUrl(updates.imageUrl) &&
-        updates.imageUrl.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            updates.imageUrl,
-            `capture-${Date.now()}.png`,
-          );
-          if (gcpUrl) updates.imageUrl = gcpUrl;
-        } catch (err) {
-          console.error("Capture image upload error:", err);
-        }
+      if (updates.imageUrl) {
+        updates.imageUrl = await persistImage(
+          updates.imageUrl,
+          `capture-${Date.now()}.png`,
+          "Capture image",
+        );
       }
 
       const item = await spatialStorage.updateCapture(
@@ -1904,36 +1835,20 @@ export async function registerRoutes(
           .status(400)
           .json({ message: parsed.error.errors[0].message });
 
-      if (
-        parsed.data.panoUrl &&
-        !isGCPUrl(parsed.data.panoUrl) &&
-        parsed.data.panoUrl.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            parsed.data.panoUrl,
-            `pano-${Date.now()}.jpg`,
-          );
-          if (gcpUrl) parsed.data.panoUrl = gcpUrl;
-        } catch (err) {
-          console.error("Pano image upload error:", err);
-        }
+      if (parsed.data.panoUrl) {
+        parsed.data.panoUrl = await persistImage(
+          parsed.data.panoUrl,
+          `pano-${Date.now()}.jpg`,
+          "Pano image",
+        );
       }
 
-      if (
-        parsed.data.resolvedPhoto &&
-        !isGCPUrl(parsed.data.resolvedPhoto) &&
-        parsed.data.resolvedPhoto.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            parsed.data.resolvedPhoto,
-            `resolved-${Date.now()}.jpg`,
-          );
-          if (gcpUrl) parsed.data.resolvedPhoto = gcpUrl;
-        } catch (err) {
-          console.error("Resolved photo upload error:", err);
-        }
+      if (parsed.data.resolvedPhoto) {
+        parsed.data.resolvedPhoto = await persistImage(
+          parsed.data.resolvedPhoto,
+          `resolved-${Date.now()}.jpg`,
+          "Resolved photo",
+        );
       }
 
       const item = await spatialStorage.createHotspot(parsed.data);
@@ -1949,36 +1864,20 @@ export async function registerRoutes(
       const user = req.user as any;
       let { id, createdAt, workspaceId, captureId, ...updates } = req.body;
 
-      if (
-        updates.panoUrl &&
-        !isGCPUrl(updates.panoUrl) &&
-        updates.panoUrl.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            updates.panoUrl,
-            `pano-${Date.now()}.jpg`,
-          );
-          if (gcpUrl) updates.panoUrl = gcpUrl;
-        } catch (err) {
-          console.error("Pano image upload error:", err);
-        }
+      if (updates.panoUrl) {
+        updates.panoUrl = await persistImage(
+          updates.panoUrl,
+          `pano-${Date.now()}.jpg`,
+          "Pano image",
+        );
       }
 
-      if (
-        updates.resolvedPhoto &&
-        !isGCPUrl(updates.resolvedPhoto) &&
-        updates.resolvedPhoto.startsWith("data:")
-      ) {
-        try {
-          const gcpUrl = await uploadImageToGCP(
-            updates.resolvedPhoto,
-            `resolved-${Date.now()}.jpg`,
-          );
-          if (gcpUrl) updates.resolvedPhoto = gcpUrl;
-        } catch (err) {
-          console.error("Resolved photo upload error:", err);
-        }
+      if (updates.resolvedPhoto) {
+        updates.resolvedPhoto = await persistImage(
+          updates.resolvedPhoto,
+          `resolved-${Date.now()}.jpg`,
+          "Resolved photo",
+        );
       }
 
       const item = await spatialStorage.updateHotspot(
@@ -2407,6 +2306,25 @@ export async function registerRoutes(
 
   function proxyFrontPages(urls: string[] | null | undefined): string[] {
     return (urls ?? []).map((url) => proxyUrl(url) ?? url);
+  }
+
+  // Unwrap /api/image-proxy?url=... back to the canonical GCS URL and upload
+  // base64 data URLs to GCS before writing to Postgres.
+  async function persistImage(
+    value: string,
+    filename: string,
+    label: string,
+  ): Promise<string> {
+    const unwrapped = unwrapProxyUrl(value);
+    if (unwrapped && !isGCPUrl(unwrapped) && unwrapped.startsWith("data:")) {
+      try {
+        const gcpUrl = await uploadImageToGCP(unwrapped, filename);
+        if (gcpUrl) return gcpUrl;
+      } catch (err) {
+        console.error(`${label} upload error:`, err);
+      }
+    }
+    return unwrapped;
   }
 
   // ── Workspace Rates ──────────────────────────────────────────────────────
