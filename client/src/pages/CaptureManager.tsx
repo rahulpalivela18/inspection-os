@@ -49,7 +49,7 @@ import {
 import { useRoute, useLocation, useSearchParams } from "wouter";
 import { ProjectTabs } from "@/components/ProjectTabs";
 import { useToast } from "@/hooks/use-toast";
-import { ensureJpeg, compressImageFile, cn, isAdminRole } from "@/lib/utils";
+import { ensureJpeg, ensureOptionalJpeg, compressImageFile, cn, isAdminRole } from "@/lib/utils";
 import CapturePDF from "@/components/CapturePDF";
 import { pdf } from "@react-pdf/renderer";
 import { useAuth } from "@/lib/auth";
@@ -668,9 +668,7 @@ export default function CaptureManager() {
     setExportingAll(true);
     try {
       const projectData = await api.getProject(projectId);
-      const logoUrl = workspace?.logoUrl
-        ? await ensureJpeg(workspace.logoUrl)
-        : undefined;
+      const logoUrl = await ensureOptionalJpeg(workspace?.logoUrl);
       const exportSet = filteredCaptures;
       const captureData = await Promise.all(
         exportSet.map(async (fp: any) => {
@@ -720,7 +718,11 @@ export default function CaptureManager() {
         count: allPdfPins.filter((p) => p.status === st).length,
       }));
       const introPages = workspace?.reportFrontPages?.length
-        ? await Promise.all(workspace.reportFrontPages.map(ensureJpeg))
+        ? (
+            await Promise.all(
+              workspace.reportFrontPages.map(ensureOptionalJpeg)
+            )
+          ).filter((p): p is string => Boolean(p))
         : undefined;
       const exportVisit =
         visitFilter !== "all"

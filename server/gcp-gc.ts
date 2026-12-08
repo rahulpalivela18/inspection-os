@@ -25,6 +25,7 @@ import {
   getGCPBucket,
   gcpObjectNameFromUrl,
   isGCPUrl,
+  unwrapProxyUrl,
 } from "./gcp-storage";
 import { db } from "./db";
 import {
@@ -81,7 +82,8 @@ export interface ReconcileResult {
 
 function collectStrings(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {
-    if (isGCPUrl(value)) out.add(value);
+    const canonical = unwrapProxyUrl(value);
+    if (isGCPUrl(canonical)) out.add(canonical);
     return;
   }
   if (Array.isArray(value)) {

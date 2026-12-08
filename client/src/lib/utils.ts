@@ -78,3 +78,18 @@ export function ensureJpeg(src: string): Promise<string> {
         : src;
   });
 }
+
+/**
+ * Best-effort variant of `ensureJpeg` for optional branding assets (workspace
+ * logo, intro pages) so a missing image never blocks PDF export.
+ */
+export async function ensureOptionalJpeg(
+  src?: string | null,
+): Promise<string | undefined> {
+  if (!src) return undefined;
+  try {
+    return await ensureJpeg(src);
+  } catch {
+    return undefined;
+  }
+}

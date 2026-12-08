@@ -44,7 +44,7 @@ import {
 } from "lucide-react";
 import { useRoute, useSearchParams, Link } from "wouter";
 import { useToast } from "@/hooks/use-toast";
-import { ensureJpeg, compressImageFile } from "@/lib/utils";
+import { ensureJpeg, ensureOptionalJpeg, compressImageFile } from "@/lib/utils";
 import CapturePDF from "@/components/CapturePDF";
 import { pdf } from "@react-pdf/renderer";
 import { useAuth } from "@/lib/auth";
@@ -487,9 +487,13 @@ export default function CaptureCanvas() {
       );
 
       const imageUrl = await ensureJpeg(capture.imageUrl);
-      const logoUrl = workspace?.logoUrl ? await ensureJpeg(workspace.logoUrl) : undefined;
+      const logoUrl = await ensureOptionalJpeg(workspace?.logoUrl);
       const introPages = workspace?.reportFrontPages?.length
-        ? await Promise.all(workspace.reportFrontPages.map(ensureJpeg))
+        ? (
+            await Promise.all(
+              workspace.reportFrontPages.map(ensureOptionalJpeg),
+            )
+          ).filter((p): p is string => Boolean(p))
         : undefined;
       const inspectionDate = visits.find(
         (v: any) => v.id === capture.visitId,

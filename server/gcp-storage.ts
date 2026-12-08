@@ -64,6 +64,30 @@ export function isGCPUrl(url: string): boolean {
   return url?.includes("storage.googleapis.com") || url?.includes("gs://");
 }
 
+/**
+ * Unwrap `/api/image-proxy?url=...` back to the underlying GCS URL so DB writes
+ * and GC always operate on canonical bucket URLs instead of proxy paths.
+ */
+export function unwrapProxyUrl(url: string): string {
+  if (!url || typeof url !== "string") return url;
+  const prefix = "/api/image-proxy?";
+  const idx = url.startsWith(prefix) ? 0 : url.indexOf(prefix);
+  if (idx === -1) return url;
+  if (idx > 0 && !/^https?:\/\//i.test(url)) return url;
+
+  try {
+    const target = new URLSearchParams(url.slice(idx + prefix.length)).get(
+      "url",
+    );
+    if (target && isGCPUrl(target)) {
+      return target;
+    }
+  } catch {
+    // Malformed query string — fall back to original value
+  }
+  return url;
+}
+
 // The bucket is only initialized when GCP_CREDENTIALS is present. Callers that
 // need to enumerate/delete objects must handle `null` (e.g. local dev).
 export function getGCPBucket(): any | null {
@@ -71,20 +95,24 @@ export function getGCPBucket(): any | null {
 }
 
 // Extract the object name inside OUR bucket from a URL, or null if the URL
-// points somewhere else. Handles both:
+// points somewhere else. Handles:
 //   https://storage.googleapis.com/<bucket>/<name>
 //   gs://<bucket>/<name>
+//   /api/image-proxy?url=<encoded bucket URL>
 export function gcpObjectNameFromUrl(url: string): string | null {
   if (!url || typeof url !== "string") return null;
+  const canonical = unwrapProxyUrl(url);
 
   const httpsPrefix = `https://storage.googleapis.com/${bucketName}/`;
-  if (url.startsWith(httpsPrefix)) {
-    return decodeURIComponent(url.slice(httpsPrefix.length).split("?")[0]);
+  if (canonical.startsWith(httpsPrefix)) {
+    return decodeURIComponent(
+      canonical.slice(httpsPrefix.length).split("?")[0],
+    );
   }
 
   const gsPrefix = `gs://${bucketName}/`;
-  if (url.startsWith(gsPrefix)) {
-    return url.slice(gsPrefix.length);
+  if (canonical.startsWith(gsPrefix)) {
+    return canonical.slice(gsPrefix.length);
   }
 
   return null;

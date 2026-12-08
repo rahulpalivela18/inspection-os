@@ -31,7 +31,7 @@ import {
 import { useRoute, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { isAdminRole, ensureJpeg } from "@/lib/utils";
+import { isAdminRole, ensureOptionalJpeg } from "@/lib/utils";
 import RatesManager from "@/components/RatesManager";
 import QuotationPDF from "@/components/QuotationPDF";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -180,9 +180,7 @@ export default function QuotationEditor() {
     if (!quotation || !workspace) return;
     setExporting(true);
     try {
-      const logoUrl = workspace.logoUrl
-        ? await ensureJpeg(workspace.logoUrl)
-        : undefined;
+      const logoUrl = await ensureOptionalJpeg(workspace.logoUrl);
       const blob = await pdf(
         <QuotationPDF
           quotation={quotation}
